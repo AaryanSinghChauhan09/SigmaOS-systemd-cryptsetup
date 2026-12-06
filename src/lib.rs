@@ -7,6 +7,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+pub mod crypttab;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cryptsetup {
     pub id: String,

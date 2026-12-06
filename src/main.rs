@@ -1,164 +1,92 @@
-//! SigmaOS-systemd-cryptsetup — CLI over the persistent cryptsetup store.
-//!
-//! Commands:
-//!   cryptsetup add <id> <name> [kind] [detail]
-//!   cryptsetup list
-//!   event add <id> <subject> [detail] [timestamp]
-//!   event list
-//!   stats
-//!
-//! Store location: `--store PATH`, `$SIGMAOS_SYSTEMD_CRYPTSETUP_STORE`, else
-//! `$XDG_STATE_HOME/sigmaos/systemd-cryptsetup.db`.
+//! sigmaos-systemd-cryptsetup — inspect /etc/crypttab encrypted-volume
+//! configuration (systemd-cryptsetup-generator input).
 
-use std::path::PathBuf;
-use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::exit;
+use systemd_cryptsetup::crypttab as ct;
 
-use systemd_cryptsetup::{Cryptsetup, Event, SystemdCryptsetup};
+const DEFAULT_FILE: &str = "/etc/crypttab";
 
-fn fail(msg: impl std::fmt::Display) -> ExitCode {
-    eprintln!("sigmaos-systemd-cryptsetup: {msg}");
-    ExitCode::FAILURE
+fn opt_value(args: &[String], flag: &str, default: &str) -> String {
+    args.windows(2)
+        .find(|w| w[0] == flag)
+        .map(|w| w[1].clone())
+        .unwrap_or_else(|| default.to_string())
 }
 
 fn usage() -> ! {
-    eprintln!(
-        "usage: sigmaos-systemd-cryptsetup [--store PATH] <command>\n\
-         \n\
-         commands:\n\
-         \x20 cryptsetup add <id> <name> [kind] [detail]\n\
-         \x20 cryptsetup list\n\
-         \x20 event add <id> <subject> [detail] [timestamp]\n\
-         \x20 event list\n\
-         \x20 stats"
-    );
-    std::process::exit(2);
+    eprintln!("usage: sigmaos-systemd-cryptsetup <command> [--file PATH]");
+    eprintln!("commands:");
+    eprintln!("  list                 list crypttab entries");
+    eprintln!("  get <name>           show one entry");
+    eprintln!("  types                show inferred filesystem types");
+    eprintln!("  check                validate file parses");
+    exit(2);
 }
 
-fn store_path(args: &[String]) -> Result<(PathBuf, Vec<String>), ExitCode> {
-    let mut path = std::env::var("SIGMAOS_SYSTEMD_CRYPTSETUP_STORE")
-        .map(PathBuf::from)
-        .ok()
-        .or_else(|| {
-            std::env::var("XDG_STATE_HOME")
-                .ok()
-                .map(|d| PathBuf::from(d).join("sigmaos/systemd-cryptsetup.db"))
-        })
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| PathBuf::from(h).join(".local/state/sigmaos/systemd-cryptsetup.db"))
-        })
-        .unwrap_or_else(|| PathBuf::from("systemd-cryptsetup.db"));
-    let mut rest = Vec::new();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if a == "--store" {
-            match it.next() {
-                Some(p) => path = PathBuf::from(p),
-                None => return Err(fail("--store requires a path")),
-            }
-        } else {
-            rest.push(a.clone());
-        }
-    }
-    Ok((path, rest))
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-fn main() -> ExitCode {
+fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--help" || a == "-h") {
+    if args.is_empty() {
         usage();
     }
-    let (path, rest) = match store_path(&args) {
-        Ok(v) => v,
-        Err(code) => return code,
-    };
-    let mut store = match SystemdCryptsetup::load_from(&path) {
-        Ok(s) => s,
-        Err(e) => return fail(format!("cannot load {}: {e}", path.display())),
-    };
-    let (cmd, rest) = match rest.split_first() {
-        Some((c, sub)) => (c.as_str(), sub),
-        None => usage(),
-    };
-
-    let mut dirty = false;
-    match cmd {
-        "cryptsetup" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, name) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(n)) => (i.clone(), n.clone()),
-                    _ => usage(),
-                };
-                let kind = rest.get(3).cloned().unwrap_or_else(|| "default".into());
-                let detail = rest.get(4).cloned().unwrap_or_default();
-                match store.add_cryptsetup(Cryptsetup {
-                    id,
-                    name,
-                    kind,
-                    detail,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
+    let file = opt_value(&args, "--file", DEFAULT_FILE);
+    let result: Result<(), String> = (|| {
+        let text = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
+        let entries = ct::parse(&text).map_err(|e| format!("{file}: {e}"))?;
+        match args[0].as_str() {
+            "list" => {
+                use std::io::Write;
+                let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+                for e in &entries {
+                    let ty = e
+                        .fs_type()
+                        .map(|t| format!("{t:?}"))
+                        .unwrap_or_else(|| "?".into());
+                    let _ = writeln!(
+                        out,
+                        "{}\t{}\t{}\t{} -> {}",
+                        e.name,
+                        ct::mapper_path(&e.name),
+                        e.device,
+                        ty,
+                        e.password_field
+                    );
                 }
             }
-            Some("list") => {
-                for it in store.cryptsetups() {
-                    println!("{}\t{}\t{}\t{}", it.id, it.name, it.kind, it.detail);
+            "get" => {
+                let name = args.get(1).ok_or("usage: get <name>")?;
+                match entries.iter().find(|e| e.name == *name) {
+                    Some(e) => println!("{}", e.to_line()),
+                    None => return Err(format!("{name}: no such crypttab entry")),
                 }
             }
-            _ => usage(),
-        },
-        "event" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, subject) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(s)) => (i.clone(), s.clone()),
-                    _ => usage(),
-                };
-                let detail = rest.get(3).cloned().unwrap_or_default();
-                let timestamp = match rest.get(4) {
-                    Some(t) => match t.parse::<u64>() {
-                        Ok(v) => v,
-                        Err(_) => return fail(format!("invalid timestamp: {t}")),
-                    },
-                    None => now(),
-                };
-                match store.add_event(Event {
-                    id,
-                    subject,
-                    detail,
-                    timestamp,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
+            "types" => {
+                for e in &entries {
+                    let ty = e
+                        .fs_type()
+                        .map(|t| format!("{t:?}"))
+                        .unwrap_or_else(|| "unknown".into());
+                    println!("{}\t{ty}", e.name);
                 }
             }
-            Some("list") => {
-                for e in store.events() {
-                    println!("{}\t{}\t{}\t{}", e.id, e.subject, e.timestamp, e.detail);
-                }
+            "check" => {
+                println!(
+                    "ok: {} crypttab entr{} parsed",
+                    entries.len(),
+                    if entries.len() == 1 { "y" } else { "ies" }
+                );
             }
-            _ => usage(),
-        },
-        "stats" => {
-            println!("cryptsetups: {}", store.cryptsetup_count());
-            println!("events: {}", store.event_count());
+            other => return Err(format!("unknown command: {other}")),
         }
-        _ => usage(),
-    }
-
-    if dirty {
-        if let Err(e) = store.save_to(&path) {
-            return fail(format!("cannot save {}: {e}", path.display()));
+        Ok(())
+    })();
+    match result {
+        Ok(()) => {}
+        Err(e) => {
+            eprintln!("sigmaos-systemd-cryptsetup: {e}");
+            if e.starts_with("unknown command") {
+                usage();
+            }
+            exit(1);
         }
     }
-    ExitCode::SUCCESS
 }
