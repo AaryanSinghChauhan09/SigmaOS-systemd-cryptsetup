@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! sigmaos-systemd-cryptsetup — inspect /etc/crypttab encrypted-volume
 //! configuration (systemd-cryptsetup-generator input).
 
