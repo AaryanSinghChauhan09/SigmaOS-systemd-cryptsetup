@@ -1,6 +1,6 @@
 ---
 name: sigmaos-systemd-cryptsetup-maintenance
-description: Maintain SigmaOS-systemd-cryptsetup (system): systemd cryptsetup
+description: "Maintain SigmaOS-systemd-cryptsetup (system): systemd cryptsetup"
 ---
 
 # SigmaOS-systemd-cryptsetup Maintenance & Parity Skill
