@@ -7,7 +7,7 @@ description = "systemd cryptsetup"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["sigmaos-systemd-cryptsetup"]
 depends_on = []
 
 [maturity]
