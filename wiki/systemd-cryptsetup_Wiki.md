@@ -4,7 +4,7 @@ systemd cryptsetup
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `sigmaos-systemd-cryptsetup`
 - **Maturity:** Implemented
 - **Language:** rust
 
