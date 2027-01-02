@@ -1,6 +1,7 @@
 ## SigmaOS-systemd-cryptsetup
 
 - [Home](Home.md)
+- [Development-Plan](Development-Plan.md) — SigmaOS-systemd-cryptsetup — Development Plan
 - [Regression-matrix](Regression-matrix.md) — SigmaOS-SigmaOS-systemd-cryptsetup — Regression Matrix
 - [SIGMAOS-SYSTEMD-CRYPTSETUP_Wiki](SIGMAOS-SYSTEMD-CRYPTSETUP_Wiki.md) — SigmaOS-SigmaOS-systemd-cryptsetup Component Wiki
 - [systemd-cryptsetup_Wiki](systemd-cryptsetup_Wiki.md) — SigmaOS-systemd-cryptsetup Component Wiki
